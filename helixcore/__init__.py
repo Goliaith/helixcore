@@ -24,9 +24,16 @@ from .golden_paths import (
     begin_governed_work,
     list_golden_paths,
 )
+from .local_code_intel import (
+    build_or_update_index,
+    find_symbols,
+    rebuild_maps,
+)
 from .local_semantic_memory import (
     write_semantic_memory,
     semantic_search,
+    semantic_search_all,
+    count_damaged_lines,
     list_semantic_memories,
     get_semantic_stats,
 )
@@ -60,8 +67,13 @@ __all__ = [
     "get_status_report",
     "configure",
     "is_standalone_mode",
+    "build_or_update_index",
+    "find_symbols",
+    "rebuild_maps",
     "write_semantic_memory",
     "semantic_search",
+    "semantic_search_all",
+    "count_damaged_lines",
     "list_semantic_memories",
     "get_semantic_stats",
     "write_local_memory",
