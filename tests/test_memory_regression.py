@@ -236,3 +236,10 @@ class TestHonestRecall:
         assert {h["task_slug"] for h in lsm.semantic_search_all("weather")} == {"pets", "ships"}
         assert lsm.semantic_search_all("gamepad") == []
         assert lsm.semantic_search_all("  ") == []
+
+
+def test_recall_query_returns_matching_memories(store):
+    from helixcore import disciplined_recall
+    lsm.write_semantic_memory("pets", "weather is live")
+    assert [m["content"] for m in disciplined_recall("pets", "weather")["memories"]] == ["weather is live"]
+    assert disciplined_recall("pets", cognee_query="gamepad")["memories"] == []

@@ -1,6 +1,6 @@
 # HelixCore in 30 minutes
 
-A short walkthrough of the package on `main`. The [README](../README.md) is the reference. June 2026 writeups in this folder describe an older stack.
+A short walkthrough of the package on `main`. The [README](../README.md) is the reference.
 
 ## 1. Install
 

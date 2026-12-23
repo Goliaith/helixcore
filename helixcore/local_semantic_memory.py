@@ -1,25 +1,9 @@
-"""
-LocalSemanticMemory — Pure-local high-level semantic memory replacement for Cognee.
+"""Keyword log and synapses, stored as JSONL under the state directory.
 
-Part of the post-Cognee (and post-Serena) local-first stack for HelixCore.
+- semantic/<slug>/memories.jsonl: one memory per line, searched by keyword and recency.
+- synaptic/synapses.jsonl: links between slugs whose notes overlap.
 
-- Zero external dependencies or MCP calls.
-- File-based append-only JSONL storage under ~/.grok/state/semantic/<safe_task_slug>/memories.jsonl
-- Simple but effective keyword + recency scoring for "semantic" recall (no embeddings needed).
-- Stores arbitrary content + metadata (e.g. category, source, ts).
-- Used automatically inside disciplined_recall / synthesize_project_context_briefing for cognee_query.
-- Persist paths (persist_decision / write_local_memory with flag) also feed it.
-
-This provides the "high-level semantic / graph-like recall" previously delegated to Cognee,
-while keeping everything fast, local, governed, and observable.
-For advanced external RAG on arbitrary documents, users can still optionally use the Cognee MCP,
-Chroma, or Firecrawl + local processing.
-
-Design goals (matching LocalCodeIntel + LocalProjectMemory):
-- Always available (no activation, no latency, no network).
-- Integrated with HelixCore governance, live state, discipline.
-- Packagable in helixcore with relative imports.
-- Sufficient for task/project memory, decisions, retrospectives, "why we chose X".
+No embeddings, no network and no dependencies.
 """
 
 import json
@@ -32,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 # ------------------------------------------------------------------
 # Paths - now lazy and respect configure(home=...) + HELIXCORE_HOME
-# This fixes isolation for standalone / product use (e.g. Helix Lab).
+# This fixes isolation for standalone use.
 # We query the orchestrator_mcp configured globals at call time.
 # ------------------------------------------------------------------
 
@@ -282,26 +266,7 @@ def clear_semantic_memories(task_slug: str) -> bool:
 
 
 # ------------------------------------------------------------------
-# Convenience for integration (used by orchestrator_mcp)
-# ------------------------------------------------------------------
-
-def feed_semantic_from_decision(
-    task_slug: str, decision: str, category: str = "decisions"
-) -> bool:
-    """Helper called from persist paths to also feed the semantic layer."""
-    meta = {"source": "persist_decision", "category": category}
-    return write_semantic_memory(task_slug, decision, metadata=meta)
-
-
-# ------------------------------------------------------------------
-# Synaptogenesis support (MVP for active explicit connection formation)
-# Biological metaphor: formation + reinforcement + pruning of "synapses"
-# between semantic memories, handoffs, decisions, ideas, orchs.
-# Builds directly on DreamWeaver (narrative weaving), Mycelium (entangled
-# networks + fruiting + prune), Chemotaxis (gradient tubes as connections),
-# Parliament (deliberative links), and hallucination grounding relations.
-# Lean: local JSONL only (under state/synaptic/synapses.jsonl), keyword +
-# cluster + chemotaxis-hint based discovery. Cross-slug by default.
+# Synapses: links between task slugs whose memories share vocabulary.
 # ------------------------------------------------------------------
 
 def _get_synapse_file() -> Path:
@@ -592,7 +557,7 @@ def perform_synaptogenesis(task_slug: Optional[str] = None, max_new: int = 8) ->
 
 
 def prune_synapses(max_mb: float = 5.0, min_strength: float = 0.25, dry_run: bool = True) -> Dict[str, Any]:
-    """Size + strength based pruning for peak efficiency (completes Mycelium promise).
+    """Size and strength based pruning.
     Actually rewrites file keeping strong/recent synapses when !dry_run.
     """
     entries = _load_all_synapses()
@@ -659,51 +624,3 @@ def reinforce_synapse(from_ref: str, to_ref: str, delta: float = 0.05) -> bool:
         return True
     except Exception:
         return False
-
-
-# Self-test when run directly
-if __name__ == "__main__":
-    import tempfile
-    import shutil
-
-    test_slug = "local-semantic-test"
-    test_dir = SEMANTIC_DIR / _safe_slug(test_slug)
-    if test_dir.exists():
-        shutil.rmtree(test_dir)
-
-    print("Writing test memories...")
-    write_semantic_memory(test_slug, "We decided to use LocalCodeIntel because it is fast and local.", {"phase": "sunset"})
-    write_semantic_memory(test_slug, "Key outcome: full Serena independence achieved in 3.65s dogfood run.", {"phase": "validation"})
-    write_semantic_memory(test_slug, "Packaging 0.3.0 wheel validated via isolated venv pip install + local stack test.", {"phase": "packaging"})
-
-    print("\nStats:", get_semantic_stats(test_slug))
-    print("\nRecent (no query):", len(list_semantic_memories(test_slug)))
-
-    print("\nSearch for 'local fast independence':")
-    for hit in semantic_search(test_slug, "local fast independence", limit=3):
-        print(f"  score={hit['score']:.3f} content={hit['content'][:80]}...")
-
-    print("\nSearch for 'packaging wheel':")
-    for hit in semantic_search(test_slug, "packaging wheel", limit=3):
-        print(f"  score={hit['score']:.3f} content={hit['content'][:80]}...")
-
-    print("\nLocalSemanticMemory self-test complete (pure local, no Cognee/Serena).")
-
-    # Synaptogenesis peak efficiency self-test
-    print("\n--- Synaptogenesis full integration test ---")
-    # Clean previous test synapses for clean test
-    if SYNAPSE_FILE.exists():
-        SYNAPSE_FILE.unlink()
-    write_synapse("test-cluster-a", "test-cluster-b", 0.9, "test", "Integration test synapse", "self-test")
-    print("write_synapse:", len(list_synapses()))
-    perf = perform_synaptogenesis(task_slug="self-test", max_new=2)
-    print("perform_synaptogenesis:", perf)
-    print("After prune dry:", prune_synapses(max_mb=0.001, dry_run=True))
-    print("Total after:", len(list_synapses()))
-
-    # cleanup
-    if test_dir.exists():
-        shutil.rmtree(test_dir)
-    if SYNAPSE_FILE.exists():
-        SYNAPSE_FILE.unlink()
-    print("Cleaned test data.")

@@ -12,10 +12,6 @@ Brief description of the change. Link to any related issues.
 - [ ] Documentation (README, docs/, docstrings) is updated if user-facing
 - [ ] Changes are additive / backward-compatible for the public API surface
 
-## Live Core Parity
-
-If this change improves parity between the public package and the internal live orchestrator_mcp (e.g. more Synaptogenesis wiring, closed-loop shims, etc.), please note the specific capabilities now better matched.
-
 ## Testing
 
 Describe how you verified the change (commands run, venvs used, etc.).

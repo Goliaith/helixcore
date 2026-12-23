@@ -15,6 +15,3 @@ A clear and concise description of any alternative solutions or features you've 
 
 **Additional context**
 Add any other context or screenshots about the feature request here.
-
-**Live Core / Public note**
-If this is something that already exists in the internal live orchestrator_mcp, please mention the exact names/functions so we can prioritize exposing it cleanly in the public package.

@@ -14,16 +14,10 @@ def begin_governed_work(
     task_slug: str,
     initial_focus: str,
     mode: str = "strong_standard",
-    auto_activate_initiative: bool = False,
 ) -> Dict[str, Any]:
-    """Start a governed turn and write the opening task record.
-
-    auto_activate_initiative is accepted so older callers keep working. The
-    initiative registry is not part of the daily path.
-    """
+    """Start a governed turn and write the opening task record."""
     from .local_semantic_memory import require_task_slug
     task_slug = require_task_slug(task_slug)
-    del auto_activate_initiative
 
     result = disciplined_orchestration_turn(
         task_slug=task_slug,

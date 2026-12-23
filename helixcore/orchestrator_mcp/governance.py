@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
-"""
-Governance primitives extracted from orchestrator_mcp (recommended split).
-Includes: disciplined_recall, synthesize_project_context_briefing, persist_decision, capture_milestone, transition_phase.
-Uses runtime _om hack for cross names (record_discipline_event, get_live_*, persist calls inside, etc.).
-Re-exported by __init__.py.
+"""Recall, briefings, decisions, milestones and phase transitions.
 
-Robust trace handling for published shim compatibility.
+Re-exported by the package __init__.py.
 """
 
 from __future__ import annotations
@@ -43,10 +39,6 @@ def _om():
     key = __name__.rsplit(".", 1)[0]
     return sys.modules.get(key) or sys.modules.get("orchestrator_mcp")
 
-def _record_discipline_event(*a, **k):
-    om = _om()
-    if om and hasattr(om, "record_discipline_event"): return om.record_discipline_event(*a, **k)
-
 def _persist_decision(*a, **k):
     om = _om()
     if om and hasattr(om, "persist_decision"): return om.persist_decision(*a, **k)
@@ -54,43 +46,6 @@ def _persist_decision(*a, **k):
 def _get_live_orchestration_state(*a, **k):
     om = _om()
     if om and hasattr(om, "get_live_orchestration_state"): return om.get_live_orchestration_state(*a, **k)
-
-def _emit_span(*a, **k):
-    om = _om()
-    if om and hasattr(om, "emit_span"): return om.emit_span(*a, **k)
-
-def _complete_span(*a, **k):
-    om = _om()
-    if om and hasattr(om, "complete_span"): return om.complete_span(*a, **k)
-
-def _trace_span(*a, **k):
-    om = _om()
-    if om and hasattr(om, "trace_span"):
-        try:
-            return om.trace_span(*a, **k)
-        except Exception:
-            pass
-    # Fallback no-op context manager (for published shim compatibility)
-    class _Noop:
-        def __enter__(self): return self
-        def __exit__(self, *a, **k): return False
-    return _Noop()
-
-def _trace_span(*a, **k):
-    om = _om()
-    if om and hasattr(om, "trace_span"): return om.trace_span(*a, **k)
-    class _Noop:
-        def __enter__(self): return self
-        def __exit__(self, *a, **k): return False
-    return _Noop()
-
-def _get_related_efforts(*a, **k):
-    om = _om()
-    if om and hasattr(om, "get_related_efforts"): return om.get_related_efforts(*a, **k)
-
-def _record_phase3_usage(*a, **k):
-    om = _om()
-    if om and hasattr(om, "record_phase3_usage"): return om.record_phase3_usage(*a, **k)
 
 def _write_local_memory(*a, **k):
     om = _om()
@@ -100,112 +55,41 @@ def _read_local_memory(*a, **k):
     om = _om()
     if om and hasattr(om, "read_local_memory"): return om.read_local_memory(*a, **k)
 
-def _LOCAL_SEMANTIC_MEMORY_AVAILABLE():
-    om = _om()
-    return getattr(om, "LOCAL_SEMANTIC_MEMORY_AVAILABLE", False) if om else False
-
-def _feed_semantic_from_decision(*a, **k):
-    om = _om()
-    if om and hasattr(om, "feed_semantic_from_decision"): return om.feed_semantic_from_decision(*a, **k)
-
-def _LOCAL_CODE_INTEL_AVAILABLE():
-    om = _om()
-    return getattr(om, "LOCAL_CODE_INTEL_AVAILABLE", False) if om else False
-
-def _get_code_overview(*a, **k):
-    om = _om()
-    if om and hasattr(om, "get_code_overview"): return om.get_code_overview(*a, **k)
-
-def _get_local_code_intel_stats(*a, **k):
-    om = _om()
-    if om and hasattr(om, "get_local_code_intel_stats"): return om.get_local_code_intel_stats(*a, **k)
-
-def _compute_chemotaxis_gradients(*a, **k):
-    om = _om()
-    if om and hasattr(om, "compute_chemotaxis_gradients"): return om.compute_chemotaxis_gradients(*a, **k)
-
-# --- Extracted functions ---
-
 def disciplined_recall(
     task_slug: str,
+    query: Optional[str] = None,
+    limit: int = 5,
+    *,
     cognee_query: Optional[str] = None,
-    serena_memories: Optional[List[str]] = None,  # Fully ignored legacy parameter (Serena removed)
-    max_cognee_results: int = 5,
 ) -> Dict[str, Any]:
+    """Read a task's saved notes, recent handoffs and, with a query, matching memories.
+
+    cognee_query is the old name for query, kept for existing callers.
     """
-    Perform disciplined multi-tier recall using the permanent local stack.
+    query = query or cognee_query
+    result: Dict[str, Any] = {"local_memories": {}, "memories": [], "summary": ""}
+    if query:
+        from helixcore.local_semantic_memory import semantic_search
+        result["memories"] = semantic_search(task_slug, query, limit=limit)
 
-    Tiers (no Serena, Cognee optional/legacy):
-    - LocalProjectMemory (fast structured task state from .grok/state/tasks/<slug>/)
-    - LocalSemanticMemory (high-level semantic recall — pure local Cognee replacement using keyword+recency)
-    - LocalCodeIntel (fast structural + symbol for Python — zero MCP latency)
+    for cat in ("current", "decisions", "phases"):
+        local_content = _read_local_memory(task_slug, cat)
+        if local_content:
+            result["local_memories"][f"tasks/{task_slug}/{cat}"] = local_content
 
-    The `serena_memories` parameter is fully ignored (Serena has been removed from the platform).
-    cognee_query is still accepted for compatibility but is served by LocalSemanticMemory.
-    Returns a structured dict the orchestrator can summarize and inject.
-    """
-    # Tracing for recall operations (Gap #1)
-    with _trace_span("disciplined_recall", {"cognee_query": cognee_query[:60] if cognee_query else None}, task_slug=task_slug):
-        _record_discipline_event("disciplined_recall", task_slug=task_slug)
-        result = {
-            "cognee": "",
-            "serena": {},
-            "code_intel": None,   # Populated automatically when LocalCodeIntel is available (deeper integration)
-            "summary": "",
-        }
+    try:
+        live = _get_live_orchestration_state()
+        if live.get("active") and live.get("task_slug") == task_slug:
+            handoffs = live.get("phase_handoffs", [])
+            if handoffs:
+                result["live_phase_handoffs"] = handoffs[-3:]
+                result["summary"] = f"Disciplined recall for '{task_slug}' including {len(handoffs)} recent phase handoffs from live state."
+    except Exception:
+        pass
 
-        # --- Local semantic recall (Cognee replacement - pure local, always on) ---
-        if cognee_query and _LOCAL_SEMANTIC_MEMORY_AVAILABLE() and _feed_semantic_from_decision is not None:  # type: ignore
-            try:
-                hits = _om().semantic_search(task_slug, cognee_query, limit=max_cognee_results) if hasattr(_om(), 'semantic_search') else []
-                result["cognee"] = {
-                    "query": cognee_query,
-                    "hits": hits,
-                    "count": len(hits),
-                    "note": "LocalSemanticMemory results (Cognee replacement). Pure local, zero MCP."
-                }
-            except Exception as e:
-                result["cognee"] = {"error": str(e), "fallback": "local semantic search failed"}
-        elif cognee_query:
-            result["cognee"] = {
-                "query": cognee_query,
-                "note": "LocalSemanticMemory not available in this environment; consider using cognee MCP for advanced external semantic recall."
-            }
-
-        # --- LocalProjectMemory (the only memory path - Serena removed) ---
-        result["local_memories"] = {}
-        default_categories = ["current", "decisions", "phases"]
-        for cat in default_categories:
-            local_content = _read_local_memory(task_slug, cat)
-            if local_content:
-                result["local_memories"][f"tasks/{task_slug}/{cat}"] = local_content
-
-        # --- LocalCodeIntel (fast local structural/symbol intelligence — deeper integration) ---
-        if _LOCAL_CODE_INTEL_AVAILABLE() and _get_code_overview is not None:
-            try:
-                result["code_intel"] = {
-                    "overview": _get_code_overview(),
-                    "stats": _get_local_code_intel_stats(),
-                    "note": "Fast local (sub-100ms typical). Use the LocalCodeIntel provider for all symbol/context work."
-                }
-            except Exception:
-                result["code_intel"] = {"available": False, "error": "light retrieval failed"}
-
-        # --- Project memory glue: automatically surface recent phase handoffs from live state ---
-        try:
-            live = _get_live_orchestration_state()
-            if live.get("active") and live.get("task_slug") == task_slug:
-                handoffs = live.get("phase_handoffs", [])
-                if handoffs:
-                    result["live_phase_handoffs"] = handoffs[-3:]
-                    result["summary"] = f"Disciplined recall for '{task_slug}' including {len(handoffs)} recent phase handoffs from live state."
-        except Exception:
-            pass
-
-        if not result.get("summary"):
-            result["summary"] = f"Disciplined recall executed for task '{task_slug}'."
-
-        return result
+    if not result["summary"]:
+        result["summary"] = f"Disciplined recall executed for task '{task_slug}'."
+    return result
 
 
 def synthesize_project_context_briefing(task_slug: str, max_bullets: int = 10, style: str = "friendly") -> str:
@@ -225,11 +109,6 @@ def synthesize_project_context_briefing(task_slug: str, max_bullets: int = 10, s
         if live.get("current_focus"):
             briefing_lines.append(f"- Current Focus: {live['current_focus']}")
 
-        if live.get("initiative_mode") == "disciplined":
-            briefing_lines.append("- **Disciplined Initiative Mode active** — Enforcement boundaries + strengthened loop defaults (phase handoffs, recovery points, auto checkpoints) are in effect.")
-            if live.get("initiative_mode_activated_at"):
-                briefing_lines.append(f"  Activated: {live['initiative_mode_activated_at'][:16]}")
-
         handoffs = live.get("phase_handoffs", [])
         if handoffs:
             briefing_lines.append("- Recent Phase Handoffs:")
@@ -241,15 +120,6 @@ def synthesize_project_context_briefing(task_slug: str, max_bullets: int = 10, s
                 briefing_lines.append("- Key Recent Decisions:")
                 for d in decisions[-3:]:
                     briefing_lines.append(f"  • {d['decision'][:100]}")
-
-        try:
-            related = _get_related_efforts(task_slug, max_depth=1)
-            if related:
-                briefing_lines.append("- Related Efforts (via federation):")
-                for rel in related[:5]:
-                    briefing_lines.append(f"  • {rel['slug']} ({rel.get('relationship', 'related')})")
-        except Exception:
-            pass
 
         # Deeper Synaptogenesis wiring in briefing: surface recent strong synapses (explicit memory connections)
         # and reinforce them on use (surfacing/reading = learning = stronger connections for peak efficiency).
@@ -274,39 +144,16 @@ def synthesize_project_context_briefing(task_slug: str, max_bullets: int = 10, s
             pass
 
         try:
-            chem = _compute_chemotaxis_gradients(task_slug, focus_description=live.get("current_focus", ""))
-            if chem.get("top_foraged_paths"):
-                briefing_lines.append("- Autonomous Forage Suggestions (chemotaxis gradients from handoffs/value):")
-                for p in chem["top_foraged_paths"]:
-                    briefing_lines.append(f"  • {p}")
-                if chem.get("pruning_suggestions"):
-                    briefing_lines.append("  Pruning candidates: " + "; ".join(chem["pruning_suggestions"]))
-        except Exception:
-            pass
-
-        try:
-            recall = disciplined_recall(
-                task_slug,
-                cognee_query=f"key decisions and outcomes for {task_slug}"
-            )
+            recall = disciplined_recall(task_slug)
             if recall.get("live_phase_handoffs"):
                 briefing_lines.append("- Live State Handoffs integrated into recall.")
             briefing_lines.append(f"- Recall Summary: {recall.get('summary', 'Multi-tier recall performed.')}")
-
-            ci = recall.get("code_intel") or {}
-            if ci.get("overview"):
-                ov = ci["overview"]
-                briefing_lines.append(f"- Code Structure (LocalCodeIntel): {ov.get('files', 0)} files, {ov.get('total_symbols', 0)} symbols in {ov.get('root', 'project')}")
-                top = ov.get("top_files_by_symbols") or []
-                if top:
-                    briefing_lines.append(f"  Largest symbol files: {', '.join([t[0] for t in top[:3]])})")
         except Exception:
-            briefing_lines.append("- Multi-tier recall (including fast local code intel) attempted.")
+            briefing_lines.append("- Recall attempted.")
 
         try:
             handoffs = live.get("phase_handoffs", []) or []
             decisions = live.get("key_decisions", []) or []
-            related = _get_related_efforts(task_slug, max_depth=1) if 'get_related_efforts' in dir() else []
             conflicts = []
             for h in handoffs[-4:]:
                 s = h.get("summary", "").lower()
@@ -317,14 +164,11 @@ def synthesize_project_context_briefing(task_slug: str, max_bullets: int = 10, s
                 if any(w in s for w in ["but ", "however", "reconsider", "oppos", "instead"]):
                     conflicts.append(d.get("decision","")[:80])
             tapestry = None
-            if conflicts or (len(handoffs) + len(decisions) > 3 and len(related) > 0):
+            if conflicts:
                 threads = [f"{h.get('timestamp','')[:16]}: {h.get('summary','')[:60]}" for h in handoffs[-3:]] + \
                           [f"{d.get('timestamp','')[:16]}: {d.get('decision','')[:60]}" for d in decisions[-3:]]
                 tapestry = "RE-WOVEN TAPESTRY (DreamWeaver): " + " | ".join(threads[:5])
-                if conflicts:
-                    tapestry += f" | RESOLVED CONTRADICTIONS: {'; '.join(conflicts[:2])} (diversity preserved, coherence emergent via narrative)."
-                else:
-                    tapestry += " (coherent pattern across phases + federation; inspect for guidance)."
+                tapestry += f" | RESOLVED CONTRADICTIONS: {'; '.join(conflicts[:2])} (diversity preserved, coherence emergent via narrative)."
                 briefing_lines.append("- Coherent Tapestry (re-woven via DreamWeaver): " + tapestry[:200])
                 try:
                     _persist_decision(task_slug, f"[REWEAVE] {tapestry[:300]}", category="phases")
@@ -333,7 +177,7 @@ def synthesize_project_context_briefing(task_slug: str, max_bullets: int = 10, s
                 briefing_lines.append("  Inspect-weave guidance: Review tensions above; provide user direction to refine next weave (e.g. via record_phase_handoff or persist_decision).")
             if tapestry:
                 briefing_lines.append("- DreamWeaver active (grounded adaptation): contradictions woven into narrative; see phases for persisted tapestries.")
-            # Synaptogenesis surface (MVP integration)
+            # Synaptogenesis surface
             try:
                 om = _om()
                 if om and hasattr(om, 'perform_synaptogenesis'):
@@ -392,9 +236,6 @@ def synthesize_project_context_briefing(task_slug: str, max_bullets: int = 10, s
             lines.append(f"- {txt[:120]}")
         lines.append("")
 
-    if live.get("initiative_mode") == "disciplined":
-        lines.append("**Disciplined Initiative Mode active** — stronger structure and enforcement in effect.\n")
-
     lines.append("## Momentum / Next Steps")
     if live.get("current_focus"):
         lines.append(f"1. Continue: {live['current_focus']}")
@@ -403,84 +244,34 @@ def synthesize_project_context_briefing(task_slug: str, max_bullets: int = 10, s
     if handoffs:
         lines.append("2. Review latest phase handoff for context.")
 
-    core = "\n".join(lines).strip()
-    try:
-        om = _om()
-        if om and hasattr(om, "make_ux_comprehensive_and_easy"):
-            return om.make_ux_comprehensive_and_easy(core, context="project briefing", include_progress=True)
-        if om and hasattr(om, "satisfying_closure"):
-            return core + "\n\n" + om.satisfying_closure(focus, "progress")
-    except Exception:
-        pass
-    return core
+    return "\n".join(lines).strip()
 
 
 def persist_decision(
     task_slug: str,
     decision: str,
     category: str = "decisions",
-    to_cognee: bool = True,
-    to_serena: bool = False,
 ) -> str:
-    """
-    Persist a decision to the appropriate memory tier(s).
-
-    Preferred (and the only supported path): LocalProjectMemory (files under .grok/state/tasks/) + Cognee.
-    to_serena is ignored. Serena has been completely removed.
-    """
+    """Save the latest text for a category, then run a synapse pass."""
     from helixcore.local_semantic_memory import require_task_slug
     task_slug = require_task_slug(task_slug)
-    _record_discipline_event("persist_decision", {"decision": decision[:80]}, task_slug=task_slug)
+    messages = []
 
-    # Robust trace (works with shim no-op or full)
-    _tr = _trace_span("persist_decision", {"category": category, "decision_preview": decision[:80]}, task_slug=task_slug)
-    if _tr is None:
-        class _Noop:
-            def __enter__(self): return self
-            def __exit__(self, *a, **k): return False
-        _tr = _Noop()
-    with _tr:
-        messages = []
+    if _write_local_memory(task_slug, category, decision):
+        messages.append(f"Local memory written: tasks/{task_slug}/{category}")
 
-        if _write_local_memory(task_slug, category, decision, to_cognee=False):
-            messages.append(f"Local memory written: tasks/{task_slug}/{category}")
+    try:
+        om = _om()
+        if om and hasattr(om, 'perform_synaptogenesis'):
+            syn_res = om.perform_synaptogenesis(task_slug, max_new=1)
+            if syn_res.get('new_synapses', 0) > 0:
+                messages.append(f"Synaptogenesis: {syn_res['new_synapses']} new synapse(s) formed from this decision")
+            elif syn_res.get('reinforced', 0) > 0:
+                messages.append(f"Synaptogenesis: reinforced {syn_res['reinforced']} connection(s)")
+    except Exception:
+        pass
 
-        if to_cognee:
-            if _LOCAL_SEMANTIC_MEMORY_AVAILABLE() and _feed_semantic_from_decision is not None:
-                if _feed_semantic_from_decision(task_slug, decision, category):
-                    messages.append("Local semantic memory updated (Cognee replacement)")
-            else:
-                messages.append(f"Local semantic feed requested for: {decision[:80]}... (module unavailable)")
-
-        # Deeper Synaptogenesis wiring: after persisting decision (which feeds semantic), automatically
-        # attempt to form/ reinforce synapses for automatic connection growth. This makes every decision
-        # contribute to the memory graph, improving long-term coherence, recall, and cross-effort links
-        # (peak efficiency for self-improving agentic work).
-        try:
-            om = _om()
-            if om and hasattr(om, 'perform_synaptogenesis'):
-                syn_res = om.perform_synaptogenesis(task_slug, max_new=1)
-                if syn_res.get('new_synapses', 0) > 0:
-                    messages.append(f"Synaptogenesis: {syn_res['new_synapses']} new synapse(s) formed from this decision")
-                elif syn_res.get('reinforced', 0) > 0:
-                    messages.append(f"Synaptogenesis: reinforced {syn_res['reinforced']} connection(s)")
-        except Exception:
-            pass
-
-        return " | ".join(messages)
-
-
-def ensure_context7_for_lib(library_or_framework: str) -> str:
-    """
-    Proactively fetch current documentation for a library/framework via Context7.
-    The agent should still call the actual Context7 MCP tool, but this gives a
-    consistent pattern + reminder.
-    """
-    return (
-        f"CONTEXT7 LOOKUP TRIGGERED for: {library_or_framework}\n"
-        f"Agent should call the Context7 MCP (query-docs or resolve-library-id) "
-        f"before proceeding with implementation or advice involving this library."
-    )
+    return " | ".join(messages)
 
 
 def capture_milestone(
@@ -490,27 +281,8 @@ def capture_milestone(
     next_focus: str = "",
     write_to_memory: bool = True,
 ) -> dict:
-    """
-    Phase 3 high-level primitive.
-
-    Captures a meaningful milestone, automatically handles:
-    - Phase handoff recording
-    - Decision persistence (Serena + Cognee)
-    - Context briefing update
-
-    This is the recommended way to mark progress instead of manually calling
-    multiple lower-level helpers.
-    """
+    """Record a handoff and any decisions for a finished piece of work."""
     decisions = decisions or []
-
-    try:
-        _record_phase3_usage("used_capture_milestone", {
-            "task_slug": task_slug,
-            "has_decisions": len(decisions) > 0,
-            "has_next_focus": bool(next_focus)
-        })
-    except Exception:
-        pass
 
     if summary or next_focus:
         _record_phase_handoff = getattr(_om(), "record_phase_handoff", None)
@@ -534,18 +306,7 @@ def transition_phase(
     next_focus: str,
     decisions: list[str] | None = None,
 ) -> dict:
-    """
-    Phase 3 high-level primitive for clean phase transitions.
-
-    Combines handoff + decision writing + context update in one call.
-    """
-    try:
-        _record_phase3_usage("used_transition_phase", {
-            "task_slug": task_slug,
-        })
-    except Exception:
-        pass
-
+    """Record a handoff, then any decisions, when moving to the next phase."""
     if summary or next_focus:
         _record_phase_handoff = getattr(_om(), "record_phase_handoff", None)
         if _record_phase_handoff:
@@ -566,7 +327,6 @@ __all__ = [
     "disciplined_recall",
     "synthesize_project_context_briefing",
     "persist_decision",
-    "ensure_context7_for_lib",
     "capture_milestone",
     "transition_phase",
 ]

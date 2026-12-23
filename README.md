@@ -13,9 +13,14 @@ HelixCore records three things on disk and leaves the model calls to you. A sepa
 2. A keyword log you can search later.
 3. Links between slugs whose notes overlap.
 
-It is a small Python package, version 0.4.0, with no required services. Set `HELIXCORE_HOME` before import and every write stays in that folder.
+It is a small Python package, version 0.5.0, with no required services. Set `HELIXCORE_HOME` before import and every write stays in that folder.
 
-**Status (2026-12-23):** In daily use by the maintainer's coding agents, and small on purpose. Most guides and all measurements from June 2026 under `docs/` describe an older, larger stack.
+**Status (2026-12-23):** In daily use by the maintainer's coding agents, and small on purpose.
+
+**New in 0.5.0**
+
+- Removed the June 2026 records and the leftover stand-ins for features that were already gone: initiative mode, tracing, the external loop registry, and the Cognee, Serena and Context7 hooks.
+- `disciplined_recall(slug, query)` returns the matching memories.
 
 **New in 0.4.0**
 
@@ -133,7 +138,7 @@ helixcore/
 │   ├── local_code_intel.py        # on-demand symbol index
 │   ├── local_semantic_memory.py   # keyword log and synapses
 │   └── orchestrator_mcp/          # decisions, recall, pulse, status
-├── docs/                          # guides, coding notes, June 2026 records
+├── docs/                          # guides and coding notes
 ├── examples/
 ├── tests/test_memory_regression.py
 ├── tests/test_code_index.py
@@ -145,17 +150,11 @@ helixcore/
 
 [docs/CODING_NOTES.md](docs/CODING_NOTES.md) collects lessons on debugging, testing, game code, Windows tooling and working with coding agents.
 
-## June 2026 records
+## Guides
 
-These files describe machinery this tree no longer includes. Read them as history.
-
-- [30-minute notes, rewritten for this tree](docs/HELIXCORE_IN_30_MINUTES.md)
 - [Getting started](docs/GETTING_STARTED.md)
+- [HelixCore in 30 minutes](docs/HELIXCORE_IN_30_MINUTES.md)
 - [The one golden path](docs/golden_paths_quick_reference.md)
-- [Stress test, June 2026](docs/ULTIMATE_STRESS_TEST.md)
-- [Readiness summary, 7 June 2026](docs/HelixCore_Public_Readiness_Summary_2026-06-07.md)
-
-`system-overview.html` is a June snapshot of a local machine. It is not the package.
 
 ## Authorship
 

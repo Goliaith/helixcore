@@ -24,6 +24,3 @@ A clear and concise description of what you expected to happen.
 
 **Additional context**
 Add any other context about the problem here (stack trace, isolated HELIXCORE_HOME reproduction, etc.).
-
-**Live Core Parity note**
-If this works in the internal live skill but not the public package, please note that — we treat public/live-core gaps as high priority.

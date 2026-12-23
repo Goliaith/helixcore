@@ -1,35 +1,12 @@
 #!/usr/bin/env python3
-"""
-Orchestrator MCP Helper (HelixCore) - FULL (unblock commit)
-
-Complete implementation pulled from the local authoritative source so that
-'from .orchestrator_mcp import disciplined_orchestration_turn' (and the other names
-used by golden_paths.py) succeeds, and 'import helixcore' + begin_governed_work
-work after a clean `pip install .` from the GitHub tree.
-
-NOTE (2026-06 fix): This version now includes the automatic Synaptogenesis
-wiring (the missing piece in earlier public shims). persist_decision and
-strong-mode disciplined_orchestration_turn now auto-form/reinforce synapses
-for memory glue, exactly as in the full internal source.
-
-Updated 2026-06: All Synaptogenesis traits now exposed at orchestrator_mcp level
-(perform_synaptogenesis, write_synapse, list_synapses, reinforce_synapse,
-prune_synapses, find_potential_synapses) + deeper auto in governance/live_state.
-
-Live core parity polish: Added working shims for additional closed-loop / evaluation
-and advanced surface names commonly used in the live orchestrator_mcp (run_what_if_for_proposal,
-apply_closed_loop_improvement, etc.) so external users get closer behavioral match.
-"""
+"""Task files, decisions, recall, pulse and status for the local journal."""
 
 from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
 import time
-import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -39,37 +16,17 @@ if str(_pkg_dir.parent) not in sys.path:
     sys.path.insert(0, str(_pkg_dir.parent))
 
 # ------------------------------------------------------------------
-# Pull the split modules (now full on GitHub)
+# Submodules
 # ------------------------------------------------------------------
 from .safety import (
-    register_orchestration_session,
-    heartbeat_orchestration,
-    finish_orchestration,
     get_status_report,
 )
 from .live_state import (
     ensure_lightweight_active_session,
-    start_orchestration_session,
-    update_orchestration_focus,
-    record_orchestration_decision,
     record_phase_handoff,
-    heartbeat_orchestration_state,
-    end_orchestration_session,
     get_live_orchestration_state,
     get_orchestration_state,
     list_active_orchestrations,
-    get_initiative_status,
-    announce_disciplined_initiative_entry,
-    announce_disciplined_initiative_exit,
-    satisfy_disciplined_initiative_checkpoint,
-    enforce_and_get_satisfy_guidance,
-    satisfy_initiative_checkpoint_and_continue,
-    detect_disciplined_initiative_intent,
-    suggest_disciplined_initiative_if_warranted,
-    accept_initiative_suggestion,
-    generate_phase_handoff_draft,
-    generate_recovery_point_suggestion,
-    evaluate_initiative_enforcement_boundaries,
     _load_orchestration_state,
     _save_orchestration_state,
     _get_most_recent_session_slug,
@@ -78,12 +35,10 @@ from .governance import (
     disciplined_recall,
     synthesize_project_context_briefing,
     persist_decision,
-    ensure_context7_for_lib,
     capture_milestone,
     transition_phase,
 )
-# Synaptogenesis automatic wiring (full live core parity at orchestrator_mcp level)
-# All 6 traits now imported and re-exported so `from helixcore.orchestrator_mcp import prune_synapses, find_potential_synapses, ...` works.
+# Synapse functions, also importable from here
 try:
     from ..local_semantic_memory import (
         perform_synaptogenesis,
@@ -103,23 +58,8 @@ except Exception:
     prune_synapses = None
     find_potential_synapses = None
 
-# No-op context manager + functions so rich governance/live_state (with Synaptogenesis)
-# from the live core work without errors when used in the published package.
-class _NoopCtx:
-    def __enter__(self): return self
-    def __exit__(self, *a, **k): return False
-
-def trace_span(*a, **k):
-    return _NoopCtx()
-
-def emit_span(*a, **k):
-    return None
-def complete_span(*a, **k):
-    return None
-def _noop(*a, **k): return None
-
 # ------------------------------------------------------------------
-# Paths / configure (Path 2 support)
+# Paths / configure
 # ------------------------------------------------------------------
 def _resolve_home() -> Path:
     env_home = os.environ.get("HELIXCORE_HOME") or os.environ.get("USERPROFILE") or os.environ.get("HOME")
@@ -130,8 +70,6 @@ def _resolve_home() -> Path:
 HOME = _resolve_home()
 SAFETY_DIR = HOME / ".grok" / "safety"
 STATE_DIR = HOME / ".grok" / "state"
-SAFETY_REGISTRY = SAFETY_DIR / "loop_registry.py"
-SAFETY_GUARD = SAFETY_DIR / "loop_guard.py"
 CURRENT_ORCHESTRATION_FILE = STATE_DIR / "current_orchestration.json"
 CHECKPOINTS_DIR = STATE_DIR / "checkpoints"
 
@@ -144,7 +82,7 @@ def configure(
     state_dir: Optional[Path | str] = None,
     safety_dir: Optional[Path | str] = None,
 ) -> None:
-    global HOME, STATE_DIR, SAFETY_DIR, SAFETY_REGISTRY, SAFETY_GUARD, CURRENT_ORCHESTRATION_FILE, CHECKPOINTS_DIR
+    global HOME, STATE_DIR, SAFETY_DIR, CURRENT_ORCHESTRATION_FILE, CHECKPOINTS_DIR
     if home:
         HOME = Path(home)
     if not home:
@@ -157,8 +95,6 @@ def configure(
         SAFETY_DIR = Path(safety_dir)
     else:
         SAFETY_DIR = HOME / ".grok" / "safety"
-    SAFETY_REGISTRY = SAFETY_DIR / "loop_registry.py"
-    SAFETY_GUARD = SAFETY_DIR / "loop_guard.py"
     CURRENT_ORCHESTRATION_FILE = STATE_DIR / "current_orchestration.json"
     CHECKPOINTS_DIR = STATE_DIR / "checkpoints"
 
@@ -194,11 +130,8 @@ def disciplined_orchestration_turn(
     mode: str = DEFAULT_ORCHESTRATION_MODE,
 ) -> Dict[str, Any]:
     """
-    One-call helper that performs the ideal "start of turn" actions.
-    Strong Middle (strong_standard) is the default for public / external use.
-
-    Now includes automatic Synaptogenesis (restored): on strong_standard/disciplined
-    modes we auto-grow the synapse graph at the start of the turn.
+    Start of a turn: save the focus, build a briefing, and in the strong modes
+    run one synapse pass.
     """
     if mode not in ORCHESTRATION_MODES:
         mode = DEFAULT_ORCHESTRATION_MODE
@@ -223,8 +156,6 @@ def disciplined_orchestration_turn(
     if mode in ("strong_standard", "disciplined"):
         recs.append("Use record_phase_handoff() and persist_decision() for long-running work.")
 
-    # Automatic Synaptogenesis (the behavior that was missing in the public shim)
-    # For strong modes, auto-grow the synapse graph at the start of the turn.
     if mode in ("strong_standard", "disciplined") and SYNAPTOGENESIS_AVAILABLE and perform_synaptogenesis is not None:
         try:
             syn_res = perform_synaptogenesis(task_slug, max_new=1)
@@ -239,7 +170,6 @@ def disciplined_orchestration_turn(
         "mode": mode,
         "project_context_briefing": briefing,
         "recommendations": recs,
-        "router_heuristic": {"use_strong_orchestration": mode != "light", "recommended_mode": mode},
         "status": "ok",
         "standalone": True,
     }
@@ -253,13 +183,10 @@ def pulse_agent_health(include_registry: bool = True) -> Dict[str, Any]:
         "standalone": True,
     }
 
-def record_discipline_event(event: str, details: dict = None, task_slug: Optional[str] = None) -> None:
-    pass
-
 def is_standalone_mode() -> bool:
     return True
 
-# LocalProjectMemory helpers (added for top-level re-exports in helixcore/__init__.py)
+# Task files
 def _tasks_root() -> Path:
     """Task files follow the latest configure() call, not the path captured at import."""
     return get_state_dir() / "tasks"
@@ -272,7 +199,7 @@ def _local_memory_path(task_slug: str, category: str) -> Path:
     safe_cat = re.sub(r'[^a-zA-Z0-9_-]', '_', cat)
     return _tasks_root() / safe_slug / f"{safe_cat}.json"
 
-def write_local_memory(task_slug: str, category: str, content: str, to_cognee: bool = True) -> bool:
+def write_local_memory(task_slug: str, category: str, content: str) -> bool:
     """Write project memory locally (primary)."""
     try:
         from helixcore.local_semantic_memory import require_task_slug
@@ -282,9 +209,7 @@ def write_local_memory(task_slug: str, category: str, content: str, to_cognee: b
         data = {"content": content, "ts": time.time(), "category": category}
         p.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
-        # Automatic Synaptogenesis after decision (the behavior users expect and that
-        # was missing in the earlier public shim). This grows the memory graph
-        # automatically on every persist.
+        # Each write also grows the synapse graph.
         if SYNAPTOGENESIS_AVAILABLE and perform_synaptogenesis is not None:
             try:
                 perform_synaptogenesis(task_slug, max_new=1)

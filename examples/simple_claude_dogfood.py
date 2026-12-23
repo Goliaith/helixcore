@@ -56,6 +56,6 @@ print("\n--- Current Health ---")
 print(get_status_report(friendly=True))
 
 health = pulse_agent_health()
-print("\nPulse summary:", health.get("registry", "standalone")[:200], "...")
+print("\nPulse summary:", health["health"], "| active sessions:", health["active_session_count"])
 
 print("\n=== Demo complete. Check your configured state dir for the full task record. ===")
