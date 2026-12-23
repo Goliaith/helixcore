@@ -190,3 +190,49 @@ class TestSemanticDedup:
         rows = _raw_mem_lines("recency-slug")
         assert len(rows) == 1
         assert rows[0]["ts"] > first_ts
+
+
+# ---------------------------------------------------------------------------
+# 4. Recall is honest: no filler hits, and one bad line does not hide the rest
+# ---------------------------------------------------------------------------
+class TestHonestRecall:
+    def test_no_match_returns_nothing(self, store):
+        lsm.write_semantic_memory("pets", "weather is live")
+        assert lsm.semantic_search("pets", "gamepad") == []
+
+    def test_only_matching_rows_are_returned(self, store):
+        lsm.write_semantic_memory("pets", "weather is live")
+        lsm.write_semantic_memory("pets", "cooking is live")
+        hits = lsm.semantic_search("pets", "weather")
+        assert [h["content"] for h in hits] == ["weather is live"]
+
+    def test_metadata_plumbing_is_not_a_match(self, store):
+        lsm.write_semantic_memory("pets", "x", metadata={"category": "handoff", "source": "hc-cli"})
+        assert lsm.semantic_search("pets", "source") == []
+        assert lsm.semantic_search("pets", "cli") == []
+        assert len(lsm.semantic_search("pets", "handoff")) == 1
+
+    def test_short_word_query_is_a_real_search(self, store):
+        lsm.write_semantic_memory("pets", "the ai walks")
+        lsm.write_semantic_memory("pets", "unrelated")
+        assert [h["content"] for h in lsm.semantic_search("pets", "ai")] == ["the ai walks"]
+
+    def test_no_query_still_returns_recent(self, store):
+        lsm.write_semantic_memory("pets", "weather is live")
+        assert len(lsm.semantic_search("pets", "")) == 1
+
+    def test_damaged_line_does_not_hide_the_rest(self, store):
+        lsm.write_semantic_memory("pets", "weather is live")
+        with open(lsm._mem_path("pets"), "ab") as f:
+            f.write(b"tail of a lost row\"}\n\xff\xfe\n}}\n")
+        assert len(lsm.semantic_search("pets", "weather")) == 1
+        assert len(lsm.list_semantic_memories("pets")) == 1
+        assert lsm.count_damaged_lines("pets") == 3
+
+    def test_search_all_names_the_task(self, store):
+        lsm.write_semantic_memory("pets", "weather is live")
+        lsm.write_semantic_memory("ships", "weather gates")
+        lsm.write_semantic_memory("ships", "engines")
+        assert {h["task_slug"] for h in lsm.semantic_search_all("weather")} == {"pets", "ships"}
+        assert lsm.semantic_search_all("gamepad") == []
+        assert lsm.semantic_search_all("  ") == []

@@ -157,36 +157,48 @@ def write_semantic_memory(
         return False
 
 
+def _read_entries(p: Path) -> tuple:
+    """Return (entries, damaged_line_count). One bad line must not hide the rest."""
+    entries: List[Dict[str, Any]] = []
+    damaged = 0
+    with open(p, "rb") as f:
+        for raw in f:
+            if not raw.strip():
+                continue
+            try:
+                e = json.loads(raw.decode("utf-8"))
+            except ValueError:
+                e = None
+            if isinstance(e, dict):
+                entries.append(e)
+            else:
+                damaged += 1
+    return entries, damaged
+
+
 def semantic_search(
     task_slug: str,
     query: str,
     limit: int = 5,
 ) -> List[Dict[str, Any]]:
     """
-    Local "semantic" recall over stored memories for the task.
+    Local keyword recall over stored memories for the task.
     Scoring: keyword overlap (simple TF) + recency decay.
     Returns list of {ts, content, metadata, score} sorted by relevance desc.
+    A memory containing none of the query words is never returned, so an empty
+    list means "no match". Without a query the most recent entries are returned.
     """
     p = _mem_path(task_slug)
     if not p.exists():
         return []
-
-    entries: List[Dict[str, Any]] = []
     try:
-        with open(p, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    entries.append(json.loads(line))
-    except Exception:
+        entries, _ = _read_entries(p)
+    except OSError:
         return []
 
-    if not query or not entries:
-        # No query: return most recent
-        entries.sort(key=lambda e: e.get("ts", 0), reverse=True)
-        return entries[:limit]
-
-    qwords = [w.lower() for w in re.findall(r"\w+", query) if len(w) > 2]
+    words = [w.lower() for w in re.findall(r"\w+", query or "")]
+    # Short words ("a", "to") are noise unless they are all we were given ("ai").
+    qwords = [w for w in words if len(w) > 2] or words
     if not qwords:
         entries.sort(key=lambda e: e.get("ts", 0), reverse=True)
         return entries[:limit]
@@ -194,11 +206,16 @@ def semantic_search(
     scored: List[Dict[str, Any]] = []
     now = time.time()
     for e in entries:
-        text = (e.get("content") or "") + " " + json.dumps(e.get("metadata") or {})
+        # Metadata values only: key names and the writing tool are not content.
+        meta = e.get("metadata") or {}
+        values = [str(v) for k, v in meta.items() if k != "source"]
+        text = " ".join([str(e.get("content") or "")] + values)
         twords = Counter(re.findall(r"\w+", text.lower()))
-        kw_score = sum(twords.get(w, 0) for w in qwords) / max(1, len(qwords))
+        kw_score = sum(twords.get(w, 0) for w in qwords) / len(qwords)
+        if kw_score == 0:
+            continue
 
-        # Recency: full weight for last 7 days, linear decay to 0 at ~90 days
+        # Recency: linear decay to 0 at 90 days
         age_days = (now - e.get("ts", now)) / 86400.0
         recency = max(0.0, 1.0 - (age_days / 90.0))
 
@@ -209,18 +226,33 @@ def semantic_search(
     return scored[:limit]
 
 
+def semantic_search_all(query: str, limit: int = 5) -> List[Dict[str, Any]]:
+    """semantic_search over every task. Each hit also carries its task_slug."""
+    if not re.search(r"\w", query or ""):
+        return []
+    hits = [
+        {**h, "task_slug": slug}
+        for slug in _list_semantic_slugs()
+        for h in semantic_search(slug, query, limit=limit)
+    ]
+    hits.sort(key=lambda h: h["score"], reverse=True)
+    return hits[:limit]
+
+
+def count_damaged_lines(task_slug: str) -> int:
+    """Lines in the task's memory file that cannot be read (skipped by search)."""
+    p = _mem_path(task_slug)
+    return _read_entries(p)[1] if p.exists() else 0
+
+
 def list_semantic_memories(task_slug: str, limit: int = 50) -> List[Dict[str, Any]]:
     """Return recent memories (newest first), without scoring."""
     p = _mem_path(task_slug)
     if not p.exists():
         return []
-    entries: List[Dict[str, Any]] = []
     try:
-        with open(p, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    entries.append(json.loads(line))
-    except Exception:
+        entries, _ = _read_entries(p)
+    except OSError:
         return []
     entries.sort(key=lambda e: e.get("ts", 0), reverse=True)
     return entries[:limit]
