@@ -13,9 +13,13 @@ HelixCore records three things on disk and leaves the model calls to you. A sepa
 2. A keyword log you can search later.
 3. Links between slugs whose notes overlap.
 
-It is a small Python package, version 0.5.0, with no required services. Set `HELIXCORE_HOME` before import and every write stays in that folder.
+It is a small Python package, version 0.5.1, with no required services. Set `HELIXCORE_HOME` before import and every write stays in that folder.
 
 **Status (2026-12-23):** In daily use by the maintainer's coding agents, and small on purpose.
+
+**New in 0.5.1**
+
+- `prune_synapses` works again. Once the link file passes 5 MB, it drops links that are weak or have gone 90 days without use. It only previews unless you pass `dry_run=False`.
 
 **New in 0.5.0**
 

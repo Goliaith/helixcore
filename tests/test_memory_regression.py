@@ -243,3 +243,23 @@ def test_recall_query_returns_matching_memories(store):
     lsm.write_semantic_memory("pets", "weather is live")
     assert [m["content"] for m in disciplined_recall("pets", "weather")["memories"]] == ["weather is live"]
     assert disciplined_recall("pets", cognee_query="gamepad")["memories"] == []
+
+
+def test_prune_previews_then_drops_weak_and_unused_links(store):
+    now, old = time.time(), time.time() - 100 * 86400
+    rows = [
+        {"from": "a", "to": "strong", "strength": 0.9, "ts": now},
+        {"from": "a", "to": "weak", "strength": 0.1, "ts": now},
+        {"from": "a", "to": "unused", "strength": 0.9, "ts": old, "last_reinforced": old},
+        {"from": "a", "to": "old-in-use", "strength": 0.9, "ts": old, "last_reinforced": now},
+    ]
+    lsm._write_all_synapses(rows)
+
+    def left():
+        return {r["to"] for r in lsm._load_all_synapses()}
+
+    assert lsm.prune_synapses()["note"] == "under limit"
+    assert lsm.prune_synapses(max_mb=0)["would_prune"] == 2
+    assert len(left()) == 4
+    assert lsm.prune_synapses(max_mb=0, dry_run=False)["pruned"] == 2
+    assert left() == {"strong", "old-in-use"}

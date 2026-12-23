@@ -557,33 +557,36 @@ def perform_synaptogenesis(task_slug: Optional[str] = None, max_new: int = 8) ->
 
 
 def prune_synapses(max_mb: float = 5.0, min_strength: float = 0.25, dry_run: bool = True) -> Dict[str, Any]:
-    """Size and strength based pruning.
-    Actually rewrites file keeping strong/recent synapses when !dry_run.
+    """Once the file is over max_mb, drop links that are weak or unused for 90 days.
+
+    Only reports what would go unless dry_run=False.
     """
     entries = _load_all_synapses()
     if not entries:
         return {"pruned": 0, "size_mb": 0.0}
     try:
-        size_mb = SYNAPSE_FILE.stat().st_size / (1024 * 1024)
+        size_mb = _get_synapse_file().stat().st_size / (1024 * 1024)
     except Exception:
         size_mb = 0.0
     if size_mb <= max_mb:
         return {"pruned": 0, "size_mb": round(size_mb, 2), "note": "under limit"}
 
-    # Filter: keep strength >= min and reasonably recent (last 90 days for ts)
+    # Age counts from the last reinforcement, so an old link still in use is kept.
     now = time.time()
     kept = []
     pruned_count = 0
     for e in entries:
-        age_days = (now - e.get("ts", now)) / 86400.0
+        last_used = e.get("last_reinforced") or e.get("ts", now)
+        age_days = (now - last_used) / 86400.0
         if e.get("strength", 0) >= min_strength and age_days < 90:
             kept.append(e)
         else:
             pruned_count += 1
 
     if not dry_run and pruned_count > 0:
-        _write_all_synapses(kept)
-        new_size = SYNAPSE_FILE.stat().st_size / (1024 * 1024) if SYNAPSE_FILE.exists() else 0
+        if not _write_all_synapses(kept):
+            return {"pruned": 0, "size_mb": round(size_mb, 2), "error": "could not write the synapse file"}
+        new_size = _get_synapse_file().stat().st_size / (1024 * 1024)
         return {"pruned": pruned_count, "before_mb": round(size_mb, 2), "after_mb": round(new_size, 2), "kept": len(kept)}
 
     return {
